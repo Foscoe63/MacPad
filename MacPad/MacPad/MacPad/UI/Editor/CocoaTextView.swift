@@ -448,10 +448,10 @@ struct CocoaTextView: NSViewRepresentable {
       textView.usesAdaptiveColorMappingForDarkAppearance = false
       // Set explicit colors for rich text mode
       let isDark = mpIsDarkMode()
-      // let fg = isDark ? NSColor.white : NSColor.black // Unused
+      let fg = isDark ? NSColor.white : NSColor.black
       let bg = isDark ? NSColor(white: 0.1, alpha: 1.0) : NSColor.white
-      // CRITICAL: Do NOT set textColor here for Rich Text, as it overrides user selection
-      // textView.textColor = fg
+      // Set default text color for uncolored text (e.g. pasted plain text)
+      textView.textColor = fg
       textView.backgroundColor = bg
       // textView.appearance = NSApp.effectiveAppearance
       nsView.backgroundColor = bg
@@ -1362,6 +1362,25 @@ struct CocoaTextView: NSViewRepresentable {
         }
         tv.backgroundColor = bg
         // tv.appearance = NSApp.effectiveAppearance
+      } else {
+        // Rich text mode: Fix pasted content that may have hard black colors in dark mode
+        let isDark = mpIsDarkMode()
+        if isDark, let storage = tv.textStorage, storage.length > 0 {
+          let fg = NSColor.white
+          storage.beginEditing()
+          let fullRange = NSRange(location: 0, length: storage.length)
+          storage.enumerateAttribute(.foregroundColor, in: fullRange, options: []) {
+            value, range, _ in
+            if let color = value as? NSColor {
+              // Only replace hard black colors, preserve all other colors
+              if mpIsHardBlack(color) {
+                storage.removeAttribute(.foregroundColor, range: range)
+                storage.addAttribute(.foregroundColor, value: fg, range: range)
+              }
+            }
+          }
+          storage.endEditing()
+        }
       }
 
       // Update gutter width (doesn't modify SwiftUI state, safe to do synchronously)
