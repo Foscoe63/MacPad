@@ -60,7 +60,8 @@ struct TextView: View {
                 // This callback is handled by the Binding setter above
             },
             onAttributedChange: { newAttr in
-                if isRichText {
+                // The editor also reports snapshots when nothing changed
+                if isRichText, document.attributedContent?.isEqual(to: newAttr) != true {
                     document.attributedContent = newAttr
                     document.isModified = true
                 }

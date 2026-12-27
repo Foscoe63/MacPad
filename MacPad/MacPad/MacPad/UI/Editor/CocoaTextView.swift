@@ -39,6 +39,10 @@ private func mpIsDarkMode() -> Bool {
   return false
 }
 
+private func mpEditorBackground() -> NSColor {
+  mpIsDarkMode() ? NSColor(white: 0.1, alpha: 1.0) : NSColor.white
+}
+
 // MARK: - NSViewRepresentable NSTextView with optional line number gutter (no NSRulerView)
 struct CocoaTextView: NSViewRepresentable {
   @Binding var text: String
@@ -138,159 +142,16 @@ struct CocoaTextView: NSViewRepresentable {
       context.coordinator.appliedInitialAttributed = true
       context.coordinator.lastAssignedAttributed = attributed
 
-      // CRITICAL: In rich text mode, replace ALL colors in dark mode to ensure visibility
-      let isDark = mpIsDarkMode()
-      // Use explicit white in dark mode, black in light mode (not labelColor which might be wrong)
-      let fg = isDark ? NSColor.white : NSColor.black
-      let bg = isDark ? NSColor(white: 0.1, alpha: 1.0) : NSColor.white
-
-      // Set background color
-      textView.backgroundColor = bg
-      // textView.appearance = NSApp.effectiveAppearance
-
-      if let storage = textView.textStorage {
-        storage.beginEditing()
-        let fullRange = NSRange(location: 0, length: storage.length)
-
-        // Only replace hard black colors and apply to uncolored text
-        // This preserves user-selected colors (though in initial setup, we may not have any yet)
-        storage.enumerateAttribute(.foregroundColor, in: fullRange, options: []) {
-          value, range, _ in
-          if let color = value as? NSColor {
-            // Only replace hard black colors, preserve all other colors (including user-selected)
-            if mpIsHardBlack(color) {
-              storage.removeAttribute(.foregroundColor, range: range)
-              storage.addAttribute(.foregroundColor, value: fg, range: range)
-            }
-            // Otherwise, keep the existing color (user-selected colors are preserved)
-          } else {
-            // No color set - apply default color
-            storage.addAttribute(.foregroundColor, value: fg, range: range)
-          }
-        }
-        // Also handle any ranges that don't have a color attribute at all
-        var currentPos = 0
-        while currentPos < storage.length {
-          var rangeHasColor = false
-          let checkRange = NSRange(location: currentPos, length: 1)
-          storage.enumerateAttribute(.foregroundColor, in: checkRange, options: []) {
-            value, _, stop in
-            if value != nil {
-              rangeHasColor = true
-              stop.pointee = true
-            }
-          }
-          if !rangeHasColor {
-            // Find the extent of this uncolored range
-            var uncoloredLength = 1
-            while currentPos + uncoloredLength < storage.length {
-              let nextRange = NSRange(location: currentPos + uncoloredLength, length: 1)
-              var nextHasColor = false
-              storage.enumerateAttribute(.foregroundColor, in: nextRange, options: []) {
-                value, _, stop in
-                if value != nil {
-                  nextHasColor = true
-                  stop.pointee = true
-                }
-              }
-              if nextHasColor {
-                break
-              }
-              uncoloredLength += 1
-            }
-            let uncoloredRange = NSRange(location: currentPos, length: uncoloredLength)
-            storage.addAttribute(.foregroundColor, value: fg, range: uncoloredRange)
-            currentPos += uncoloredLength
-          } else {
-            currentPos += 1
-          }
-        }
-
-        storage.endEditing()
-      }
-
-      // Set typing attributes
-      var typing = textView.typingAttributes
-      typing[.foregroundColor] = fg
-      textView.typingAttributes = typing
-      // CRITICAL: Do not set textColor for rich text as it overwrites attributes
-      // textView.textColor = fg
+      textView.backgroundColor = mpEditorBackground()
     } else {
       textView.string = text
-      // In Rich Text mode without pre-supplied attributed content, use explicit colors
+      // Rich text without an attributed snapshot keeps its default (uncolored) text
       if isRichText {
-        let isDark = mpIsDarkMode()
-        let fg = isDark ? NSColor.white : NSColor.black
-        let bg = isDark ? NSColor(white: 0.1, alpha: 1.0) : NSColor.white
-
-        textView.textColor = fg
-        textView.backgroundColor = bg
-        // textView.appearance = NSApp.effectiveAppearance
-
-        var typing = textView.typingAttributes
-        typing[.foregroundColor] = fg
-        textView.typingAttributes = typing
-
-        // Apply color to existing text - only replace hard black colors
-        // This preserves user-selected colors
-        if let storage = textView.textStorage, storage.length > 0 {
-          storage.beginEditing()
-          let fullRange = NSRange(location: 0, length: storage.length)
-          // Only replace hard black colors and apply to uncolored text
-          // This preserves user-selected colors
-          storage.enumerateAttribute(.foregroundColor, in: fullRange, options: []) {
-            value, range, _ in
-            if let color = value as? NSColor {
-              // Only replace hard black colors, preserve all other colors (including user-selected)
-              if mpIsHardBlack(color) {
-                storage.removeAttribute(.foregroundColor, range: range)
-                storage.addAttribute(.foregroundColor, value: fg, range: range)
-              }
-              // Otherwise, keep the existing color (user-selected colors are preserved)
-            } else {
-              // No color set - apply default color
-              storage.addAttribute(.foregroundColor, value: fg, range: range)
-            }
-          }
-          // Also handle any ranges that don't have a color attribute at all
-          var currentPos = 0
-          while currentPos < storage.length {
-            var rangeHasColor = false
-            let checkRange = NSRange(location: currentPos, length: 1)
-            storage.enumerateAttribute(.foregroundColor, in: checkRange, options: []) {
-              value, _, stop in
-              if value != nil {
-                rangeHasColor = true
-                stop.pointee = true
-              }
-            }
-            if !rangeHasColor {
-              // Find the extent of this uncolored range
-              var uncoloredLength = 1
-              while currentPos + uncoloredLength < storage.length {
-                let nextRange = NSRange(location: currentPos + uncoloredLength, length: 1)
-                var nextHasColor = false
-                storage.enumerateAttribute(.foregroundColor, in: nextRange, options: []) {
-                  value, _, stop in
-                  if value != nil {
-                    nextHasColor = true
-                    stop.pointee = true
-                  }
-                }
-                if nextHasColor {
-                  break
-                }
-                uncoloredLength += 1
-              }
-              let uncoloredRange = NSRange(location: currentPos, length: uncoloredLength)
-              storage.addAttribute(.foregroundColor, value: fg, range: uncoloredRange)
-              currentPos += uncoloredLength
-            } else {
-              currentPos += 1
-            }
-          }
-          storage.endEditing()
-        }
+        textView.backgroundColor = mpEditorBackground()
+        // AppKit's default color follows the appearance and would save as white in Dark mode
+        textView.textStorage?.removeAttribute(
+          .foregroundColor, range: NSRange(location: 0, length: (text as NSString).length))
+        textView.typingAttributes[.foregroundColor] = nil
       } else {
         // Plain text mode: completely rebuild text storage with correct colors
         // This ensures no black colors are left behind
@@ -377,6 +238,10 @@ struct CocoaTextView: NSViewRepresentable {
       }
     }
 
+    // Rich text colors are adapted for Dark mode on screen only
+    context.coordinator.observeTextStorage(of: textView)
+    context.coordinator.refreshDisplayColors()
+
     // Wrap in scroll view
     let scrollView = NSScrollView()
     scrollView.translatesAutoresizingMaskIntoConstraints = false
@@ -450,8 +315,7 @@ struct CocoaTextView: NSViewRepresentable {
       let isDark = mpIsDarkMode()
       let fg = isDark ? NSColor.white : NSColor.black
       let bg = isDark ? NSColor(white: 0.1, alpha: 1.0) : NSColor.white
-      // Set default text color for uncolored text (e.g. pasted plain text)
-      textView.textColor = fg
+      textView.insertionPointColor = fg
       textView.backgroundColor = bg
       // textView.appearance = NSApp.effectiveAppearance
       nsView.backgroundColor = bg
@@ -580,30 +444,6 @@ struct CocoaTextView: NSViewRepresentable {
     }
     */
 
-    // In Rich Text mode without supplied attributed content, use explicit colors
-    // CRITICAL: Only set default colors for typing attributes, don't modify existing text storage
-    // This preserves user-selected colors and prevents overriding colors the user has chosen
-    if isRichText && attributed == nil {
-      let isDark = mpIsDarkMode()
-      let fg = isDark ? NSColor.white : NSColor.black
-      let bg = isDark ? NSColor(white: 0.1, alpha: 1.0) : NSColor.white
-
-      // Always set textColor and background (these are defaults, not applied to existing text)
-      // CRITICAL: Do NOT set textColor here for Rich Text, as it overrides user selection
-      // textView.textColor = fg
-      textView.backgroundColor = bg
-      // textView.appearance = NSApp.effectiveAppearance
-
-      // Set typing attributes so new text gets the right color
-      // But don't modify existing text storage - that would override user-selected colors
-      // CRITICAL: Only set default typing attributes if none are set, to avoid overriding user selection
-      var typing = textView.typingAttributes
-      if typing[.foregroundColor] == nil {
-        typing[.foregroundColor] = fg
-        textView.typingAttributes = typing
-      }
-    }
-
     // Apply Rich vs Plain mode
     if textView.isRichText != isRichText {
       textView.isRichText = isRichText
@@ -618,148 +458,12 @@ struct CocoaTextView: NSViewRepresentable {
         // Ensure new typing is plain
         textView.typingAttributes = [:]
       } else {
-        // Switched to Rich: use explicit colors for dark/light mode
-        let isDark = mpIsDarkMode()
-        let fg = isDark ? NSColor.white : NSColor.black
-        let bg = isDark ? NSColor(white: 0.1, alpha: 1.0) : NSColor.white
-
-        // textView.textColor = fg
-        textView.backgroundColor = bg
-        // textView.appearance = NSApp.effectiveAppearance
-
-        if attributed == nil {
-          // No attributed content: apply explicit color to all text
-          var typing = textView.typingAttributes
-          typing[.foregroundColor] = fg
-          textView.typingAttributes = typing
-
-          // Apply color to all existing text
-          if let storage = textView.textStorage, storage.length > 0 {
-            storage.beginEditing()
-            let fullRange = NSRange(location: 0, length: storage.length)
-            // Only replace hard black colors and apply to uncolored text
-            // This preserves user-selected colors
-            storage.enumerateAttribute(.foregroundColor, in: fullRange, options: []) {
-              value, range, _ in
-              if let color = value as? NSColor {
-                // Only replace hard black colors, preserve all other colors (including user-selected)
-                if mpIsHardBlack(color) {
-                  storage.removeAttribute(.foregroundColor, range: range)
-                  storage.addAttribute(.foregroundColor, value: fg, range: range)
-                }
-                // Otherwise, keep the existing color (user-selected colors are preserved)
-              } else {
-                // No color set - apply default color
-                storage.addAttribute(.foregroundColor, value: fg, range: range)
-              }
-            }
-            // Also handle any ranges that don't have a color attribute at all
-            var currentPos = 0
-            while currentPos < storage.length {
-              var rangeHasColor = false
-              let checkRange = NSRange(location: currentPos, length: 1)
-              storage.enumerateAttribute(.foregroundColor, in: checkRange, options: []) {
-                value, _, stop in
-                if value != nil {
-                  rangeHasColor = true
-                  stop.pointee = true
-                }
-              }
-              if !rangeHasColor {
-                // Find the extent of this uncolored range
-                var uncoloredLength = 1
-                while currentPos + uncoloredLength < storage.length {
-                  let nextRange = NSRange(location: currentPos + uncoloredLength, length: 1)
-                  var nextHasColor = false
-                  storage.enumerateAttribute(.foregroundColor, in: nextRange, options: []) {
-                    value, _, stop in
-                    if value != nil {
-                      nextHasColor = true
-                      stop.pointee = true
-                    }
-                  }
-                  if nextHasColor {
-                    break
-                  }
-                  uncoloredLength += 1
-                }
-                let uncoloredRange = NSRange(location: currentPos, length: uncoloredLength)
-                storage.addAttribute(.foregroundColor, value: fg, range: uncoloredRange)
-                currentPos += uncoloredLength
-              } else {
-                currentPos += 1
-              }
-            }
-            storage.endEditing()
-          }
-        } else {
-          // When we have attributed content, only replace hard black colors
-          // This preserves user-selected colors
-          if let storage = textView.textStorage, storage.length > 0 {
-            storage.beginEditing()
-            let fullRange = NSRange(location: 0, length: storage.length)
-
-            // Only replace hard black colors and apply to uncolored text
-            // This preserves user-selected colors
-            storage.enumerateAttribute(.foregroundColor, in: fullRange, options: []) {
-              value, range, _ in
-              if let color = value as? NSColor {
-                // Only replace hard black colors, preserve all other colors (including user-selected)
-                if mpIsHardBlack(color) {
-                  storage.removeAttribute(.foregroundColor, range: range)
-                  storage.addAttribute(.foregroundColor, value: fg, range: range)
-                }
-                // Otherwise, keep the existing color (user-selected colors are preserved)
-              } else {
-                // No color set - apply default color
-                storage.addAttribute(.foregroundColor, value: fg, range: range)
-              }
-            }
-            // Also handle any ranges that don't have a color attribute at all
-            var currentPos = 0
-            while currentPos < storage.length {
-              var rangeHasColor = false
-              let checkRange = NSRange(location: currentPos, length: 1)
-              storage.enumerateAttribute(.foregroundColor, in: checkRange, options: []) {
-                value, _, stop in
-                if value != nil {
-                  rangeHasColor = true
-                  stop.pointee = true
-                }
-              }
-              if !rangeHasColor {
-                // Find the extent of this uncolored range
-                var uncoloredLength = 1
-                while currentPos + uncoloredLength < storage.length {
-                  let nextRange = NSRange(location: currentPos + uncoloredLength, length: 1)
-                  var nextHasColor = false
-                  storage.enumerateAttribute(.foregroundColor, in: nextRange, options: []) {
-                    value, _, stop in
-                    if value != nil {
-                      nextHasColor = true
-                      stop.pointee = true
-                    }
-                  }
-                  if nextHasColor {
-                    break
-                  }
-                  uncoloredLength += 1
-                }
-                let uncoloredRange = NSRange(location: currentPos, length: uncoloredLength)
-                storage.addAttribute(.foregroundColor, value: fg, range: uncoloredRange)
-                currentPos += uncoloredLength
-              } else {
-                currentPos += 1
-              }
-            }
-
-            storage.endEditing()
-          }
-
-          // Set typing attributes
-          var typing = textView.typingAttributes
-          typing[.foregroundColor] = fg
-          textView.typingAttributes = typing
+        // Switched to Rich: drop the colors plain mode painted for display
+        textView.backgroundColor = mpEditorBackground()
+        if attributed == nil, let storage = textView.textStorage {
+          storage.removeAttribute(
+            .foregroundColor, range: NSRange(location: 0, length: storage.length))
+          textView.typingAttributes[.foregroundColor] = nil
         }
       }
     }
@@ -817,28 +521,12 @@ struct CocoaTextView: NSViewRepresentable {
         }
       }
 
-      // CRITICAL: Don't modify text storage colors here - this would override user-selected colors
-      // Only set default colors for typing attributes and background
-      // Color replacement should only happen on initial load (in makeNSView) or when switching modes
-      let isDark = mpIsDarkMode()
-      let fg = isDark ? NSColor.white : NSColor.black
-      let bg = isDark ? NSColor(white: 0.1, alpha: 1.0) : NSColor.white
-
-      // Set background color (doesn't affect text colors)
-      textView.backgroundColor = bg
-      // textView.appearance = NSApp.effectiveAppearance
-      nsView.backgroundColor = bg
-
-      // Set typing attributes so new text gets the right color
-      // But don't modify existing text storage - that would override user-selected colors
-      // CRITICAL: Do not set textColor for rich text as it overwrites attributes
-      // textView.textColor = fg
-      var typing = textView.typingAttributes
-      if typing[.foregroundColor] == nil {
-          typing[.foregroundColor] = fg
-          textView.typingAttributes = typing
-      }
+      textView.backgroundColor = mpEditorBackground()
+      nsView.backgroundColor = mpEditorBackground()
     }
+
+    // Covers appearance changes and content replaced above
+    context.coordinator.refreshDisplayColors()
 
     // CRITICAL: Don't force first responder status - this can interfere with cursor movement and selection
     // The text view should naturally become first responder when clicked
@@ -1134,6 +822,37 @@ struct CocoaTextView: NSViewRepresentable {
       gutterWidth = 44
     }
 
+    // MARK: - Display-only colors
+
+    func observeTextStorage(of textView: NSTextView) {
+      NotificationCenter.default.addObserver(
+        self, selector: #selector(textStorageDidEdit(_:)),
+        name: NSTextStorage.didProcessEditingNotification, object: textView.textStorage)
+    }
+
+    @objc private func textStorageDidEdit(_ notification: Notification) {
+      // Temporary attributes can't be changed while the storage is still processing
+      DispatchQueue.main.async { [weak self] in
+        self?.refreshDisplayColors()
+      }
+    }
+
+    /// In Dark mode, draws black and uncolored rich text in white. These are temporary
+    /// layout attributes: they are never part of the document, so never saved.
+    func refreshDisplayColors() {
+      guard let tv = textView, let storage = tv.textStorage, let layout = tv.layoutManager else {
+        return
+      }
+      let full = NSRange(location: 0, length: storage.length)
+      layout.removeTemporaryAttribute(.foregroundColor, forCharacterRange: full)
+      guard parent.isRichText, mpIsDarkMode() else { return }
+      storage.enumerateAttribute(.foregroundColor, in: full, options: []) { value, range, _ in
+        if (value as? NSColor).map(mpIsHardBlack) ?? true {
+          layout.addTemporaryAttribute(.foregroundColor, value: NSColor.white, forCharacterRange: range)
+        }
+      }
+    }
+
     // Apply syntax highlighting to text storage (only called in plain text mode)
     func applySyntaxHighlighting(to storage: NSTextStorage, syntaxMode: SyntaxMode) {
       guard storage.length > 0 else {
@@ -1362,25 +1081,6 @@ struct CocoaTextView: NSViewRepresentable {
         }
         tv.backgroundColor = bg
         // tv.appearance = NSApp.effectiveAppearance
-      } else {
-        // Rich text mode: Fix pasted content that may have hard black colors in dark mode
-        let isDark = mpIsDarkMode()
-        if isDark, let storage = tv.textStorage, storage.length > 0 {
-          let fg = NSColor.white
-          storage.beginEditing()
-          let fullRange = NSRange(location: 0, length: storage.length)
-          storage.enumerateAttribute(.foregroundColor, in: fullRange, options: []) {
-            value, range, _ in
-            if let color = value as? NSColor {
-              // Only replace hard black colors, preserve all other colors
-              if mpIsHardBlack(color) {
-                storage.removeAttribute(.foregroundColor, range: range)
-                storage.addAttribute(.foregroundColor, value: fg, range: range)
-              }
-            }
-          }
-          storage.endEditing()
-        }
       }
 
       // Update gutter width (doesn't modify SwiftUI state, safe to do synchronously)
@@ -1466,14 +1166,15 @@ struct CocoaTextView: NSViewRepresentable {
     }
 
     private func updateBracketMatching() {
-      guard let tv = textView, let storage = tv.textStorage else { return }
+      guard let tv = textView, let storage = tv.textStorage, let layout = tv.layoutManager
+      else { return }
 
       // Remove previous bracket highlighting
       if let oldRange = bracketMatchRange {
-        storage.removeAttribute(.backgroundColor, range: oldRange)
-        // CRITICAL: Do NOT remove foreground color, as we only set background color
-        // Removing foreground color wipes out user's syntax highlighting or manual color selection
-        // storage.removeAttribute(.foregroundColor, range: oldRange)
+        layout.removeTemporaryAttribute(
+          .backgroundColor,
+          forCharacterRange: NSIntersectionRange(
+            oldRange, NSRange(location: 0, length: storage.length)))
       }
       bracketMatchRange = nil
 
@@ -1630,7 +1331,7 @@ struct CocoaTextView: NSViewRepresentable {
       // Highlight matching bracket
       if let match = matchRange {
         let highlightColor = NSColor.systemBlue.withAlphaComponent(0.3)
-        storage.addAttribute(.backgroundColor, value: highlightColor, range: match)
+        layout.addTemporaryAttribute(.backgroundColor, value: highlightColor, forCharacterRange: match)
         bracketMatchRange = match
         tv.needsDisplay = true
       }
@@ -1701,34 +1402,6 @@ struct CocoaTextView: NSViewRepresentable {
       parent.onCursorChange?(line, column, position)
     }
 
-    // Handle attribute changes (e.g. from Color Panel)
-    func textViewDidChangeTypingAttributes(_ notification: Notification) {
-      guard let tv = textView, parent.isRichText else { return }
-
-      // CRITICAL: When typing attributes change, we must ensure they are preserved
-      // If we don't propagate them, the next update loop might revert them
-      
-      if let storage = tv.textStorage {
-        let range = NSRange(location: 0, length: storage.length)
-        let snapshot = storage.attributedSubstring(from: range)
-        
-        // CRITICAL: We must also capture the typing attributes effectively
-        // Since attributed string doesn't store "typing attributes" directly, 
-        // we just rely on the fact that the TEXT VIEW has them. 
-        // However, we need to ensure we don't overwrite them in updateNSView.
-        // The fix in updateNSView (checking for nil) handles the preservation.
-        // Here we just ensure state stays in sync.
-
-        // Update local tracking
-        lastAssignedAttributed = snapshot
-
-        // Propagate to SwiftUI
-        DispatchQueue.main.async { [weak self] in
-          self?.parent.onAttributedChange?(snapshot)
-        }
-      }
-    }
-
     // MARK: - Linting Diagnostics
 
     func applyLintingDiagnostics(_ diagnostics: [Diagnostic]) {
@@ -1753,9 +1426,8 @@ struct CocoaTextView: NSViewRepresentable {
 
       // Remove old diagnostic underlines
       let fullRange = NSRange(location: 0, length: storageLength)
-      storage.beginEditing()
-      storage.removeAttribute(.underlineStyle, range: fullRange)
-      storage.removeAttribute(.underlineColor, range: fullRange)
+      layoutManager.removeTemporaryAttribute(.underlineStyle, forCharacterRange: fullRange)
+      layoutManager.removeTemporaryAttribute(.underlineColor, forCharacterRange: fullRange)
       appliedDiagnostics.removeAll()
 
       // Apply new diagnostics
@@ -1814,8 +1486,9 @@ struct CocoaTextView: NSViewRepresentable {
         if finalRange.location < storageLength
           && finalRange.location + finalRange.length <= storageLength
         {
-          storage.addAttribute(.underlineStyle, value: underlineStyle.rawValue, range: finalRange)
-          storage.addAttribute(.underlineColor, value: underlineColor, range: finalRange)
+          layoutManager.addTemporaryAttributes(
+            [.underlineStyle: underlineStyle.rawValue, .underlineColor: underlineColor],
+            forCharacterRange: finalRange)
           appliedCount += 1
           print(
             "[Linting] Applied \(diagnostic.severity) underline at line \(diagnostic.line): \(diagnostic.message)"
@@ -1824,7 +1497,6 @@ struct CocoaTextView: NSViewRepresentable {
 
         appliedDiagnostics.insert("\(diagnostic.line):\(diagnostic.column)")
       }
-      storage.endEditing()
 
       // Invalidate layout to show underlines
       layoutManager.invalidateDisplay(forCharacterRange: fullRange)

@@ -250,17 +250,17 @@ struct FindReplaceSheet: View {
     }
     
     private func highlightMatches(in textView: NSTextView) {
-        guard let storage = textView.textStorage else { return }
+        guard let storage = textView.textStorage, let layout = textView.layoutManager else { return }
         
         // Clear previous highlights first
         let fullRange = NSRange(location: 0, length: storage.length)
-        storage.removeAttribute(.backgroundColor, range: fullRange)
+        layout.removeTemporaryAttribute(.backgroundColor, forCharacterRange: fullRange)
         
         // Highlight all matches
         let highlightColor = NSColor.systemYellow.withAlphaComponent(0.3)
         for range in searchResults {
             if range.location + range.length <= storage.length {
-                storage.addAttribute(.backgroundColor, value: highlightColor, range: range)
+                layout.addTemporaryAttribute(.backgroundColor, value: highlightColor, forCharacterRange: range)
             }
         }
         
@@ -269,10 +269,11 @@ struct FindReplaceSheet: View {
     
     private func clearHighlights() {
         guard let textView = getCurrentTextView(),
-              let storage = textView.textStorage else { return }
+              let storage = textView.textStorage,
+              let layout = textView.layoutManager else { return }
         
         let fullRange = NSRange(location: 0, length: storage.length)
-        storage.removeAttribute(.backgroundColor, range: fullRange)
+        layout.removeTemporaryAttribute(.backgroundColor, forCharacterRange: fullRange)
         textView.needsDisplay = true
         searchResults = []
         currentMatchIndex = -1
