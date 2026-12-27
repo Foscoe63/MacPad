@@ -185,7 +185,7 @@ enum SyntaxMode: String, CaseIterable, Codable {
     // Return pattern strings instead of Regex to avoid type issues with capture groups
     var syntaxPatterns: [(pattern: String, color: Color)] {
         // Get theme colors from ThemeManager
-        let theme = ThemeManager.shared.currentTheme
+        let theme = ThemeManager.shared.syntaxTheme
         let colorScheme: ColorScheme = .dark // Default to dark, could be improved to detect actual scheme
         let themeCommentColor = theme.comment.color(for: colorScheme)
         let themeKeywordColor = theme.keyword.color(for: colorScheme)
@@ -200,8 +200,8 @@ enum SyntaxMode: String, CaseIterable, Codable {
                 ("//.*", themeCommentColor),
                 // multiline block comments – use (?s) to make . match newlines
                 ("(?s)/\\*.*?\\*/", themeCommentColor),
-                (#"\"[^\"\\]*(?:\\.[^\"\\]*)*\""#, themeStringColor),                     // double‑quoted strings
-                (#"'[^'\\]*'(?:\\.[^'\\]*)*'"#, themeStringColor),                     // single‑quoted strings
+                (#"\"[^\"\\\n]*(?:\\.[^\"\\\n]*)*\""#, themeStringColor),                     // double‑quoted strings
+                (#"'[^'\\\n]*(?:\\.[^'\\\n]*)*'"#, themeStringColor),                     // single‑quoted strings
                 (#"\b(let|var|func|class|struct|enum|protocol|if|else|for|while|switch|case|default|return|break|continue|guard|defer|throw|try|catch|finally|do|import|public|private|internal|fileprivate|open|static|final|override)\b"#, themeKeywordColor),
                 (#"\b(true|false|nil)\b"#, constantColor),
                 (#"\b(Int|String|Double|Float|Bool|Array|Dictionary)\b"#, themeTypeColor),
@@ -211,8 +211,8 @@ enum SyntaxMode: String, CaseIterable, Codable {
         case .python:
             return [
                 ("#.*", themeCommentColor),
-                (#"\"[^\"\\]*(?:\\.[^\"\\]*)*\""#, themeStringColor),
-                (#"'[^'\\]*'(?:\\.[^'\\]*)*'"#, themeStringColor),
+                (#"\"[^\"\\\n]*(?:\\.[^\"\\\n]*)*\""#, themeStringColor),
+                (#"'[^'\\\n]*(?:\\.[^'\\\n]*)*'"#, themeStringColor),
                 (#"\b(def|class|return|if|else|elif|for|while|try|except|finally|raise|import|from|as|with|pass|break|continue|global|nonlocal)\b"#, themeKeywordColor),
                 (#"\b(True|False|None)\b"#, constantColor),
                 (#"\b[0-9]+\b"#, themeNumberColor)
@@ -222,8 +222,8 @@ enum SyntaxMode: String, CaseIterable, Codable {
             return [
                 ("//.*", themeCommentColor),
                 ("(?s)/\\*.*?\\*/", themeCommentColor),   // multiline block comments
-                (#"\"[^\"\\]*(?:\\.[^\"\\]*)*\""#, themeStringColor),
-                (#"'[^'\\]*'(?:\\.[^'\\]*)*'"#, themeStringColor),
+                (#"\"[^\"\\\n]*(?:\\.[^\"\\\n]*)*\""#, themeStringColor),
+                (#"'[^'\\\n]*(?:\\.[^'\\\n]*)*'"#, themeStringColor),
                 (#"\b(let|const|var|function|return|if|else|for|while|do|switch|case|default|break|continue|try|catch|finally|throw|new|this|class|extends|import|export|await|async)\b"#, themeKeywordColor),
                 (#"\b(true|false|null|undefined)\b"#, constantColor),
                 (#"\b[0-9]+\b"#, themeNumberColor)
@@ -231,7 +231,7 @@ enum SyntaxMode: String, CaseIterable, Codable {
             
         case .json:
             return [
-                (#"\"[^\"\\]*(?:\\.[^\"\\]*)*\""#, themeStringColor),
+                (#"\"[^\"\\\n]*(?:\\.[^\"\\\n]*)*\""#, themeStringColor),
                 (#"\b[0-9]+\b"#, themeNumberColor),
                 (#"\b(null|true|false)\b"#, constantColor)
             ]
@@ -240,8 +240,8 @@ enum SyntaxMode: String, CaseIterable, Codable {
             return [
                 ("(?s)<!--.*?-->", themeCommentColor),   // multiline HTML comments
                 (#"<[^>]*>"#, themeKeywordColor),                                     // tags
-                (#"\"[^\"\\]*(?:\\.[^\"\\]*)*\""#, themeStringColor),               // attribute values in double quotes
-                (#"'[^'\\]*'(?:\\.[^'\\]*)*'"#, themeStringColor),                 // attribute values in single quotes
+                (#"\"[^\"\\\n]*(?:\\.[^\"\\\n]*)*\""#, themeStringColor),               // attribute values in double quotes
+                (#"'[^'\\\n]*(?:\\.[^'\\\n]*)*'"#, themeStringColor),                 // attribute values in single quotes
                 (#"\b(div|span|p|h1|h2|h3|h4|h5|h6|a|img|input|button|form|table|tr|td|th|ul|ol|li|head|body|title|meta|script|style|link)\b"#, themeTypeColor)
             ]
             
@@ -249,8 +249,8 @@ enum SyntaxMode: String, CaseIterable, Codable {
             return [
                 ("//.*", themeCommentColor),
                 ("(?s)/\\*.*?\\*/", themeCommentColor),   // multiline block comments
-                (#"\"[^\"\\]*(?:\\.[^\"\\]*)*\""#, themeStringColor),
-                (#"'[^'\\]*'(?:\\.[^'\\]*)*'"#, themeStringColor),
+                (#"\"[^\"\\\n]*(?:\\.[^\"\\\n]*)*\""#, themeStringColor),
+                (#"'[^'\\\n]*(?:\\.[^'\\\n]*)*'"#, themeStringColor),
                 (#"\b(color|background|font|margin|padding|border|display|position|width|height|flex|grid)\b"#, themeKeywordColor),
                 (#"\b#[a-fA-F0-9]{3,6}\b"#, Color.red),
                 (#"\b[0-9]+px\b|\b[0-9]+%\b|\b[0-9]+\b"#, themeNumberColor)
@@ -260,8 +260,8 @@ enum SyntaxMode: String, CaseIterable, Codable {
             return [
                 ("//.*", themeCommentColor),
                 ("(?s)/\\*.*?\\*/", themeCommentColor),   // multiline block comments
-                (#"\"[^\"\\]*(?:\\.[^\"\\]*)*\""#, themeStringColor),
-                (#"'[^'\\]*'(?:\\.[^'\\]*)*'"#, themeStringColor),
+                (#"\"[^\"\\\n]*(?:\\.[^\"\\\n]*)*\""#, themeStringColor),
+                (#"'[^'\\\n]*(?:\\.[^'\\\n]*)*'"#, themeStringColor),
                 (#"`[^`\\]*(?:\\.[^`\\]*)*`"#, themeStringColor),   // template literals
                 (#"\b(let|const|var|function|return|if|else|for|while|do|switch|case|default|break|continue|try|catch|finally|throw|new|this|class|extends|import|export|await|async|interface|type|namespace|enum|public|private|protected|readonly|static|abstract|implements)\b"#, themeKeywordColor),
                 (#"\b(true|false|null|undefined)\b"#, constantColor),
@@ -285,8 +285,8 @@ enum SyntaxMode: String, CaseIterable, Codable {
         case .yaml:
             return [
                 ("#.*", themeCommentColor),
-                (#"\"[^\"\\]*(?:\\.[^\"\\]*)*\""#, themeStringColor),
-                (#"'[^'\\]*'(?:\\.[^'\\]*)*'"#, themeStringColor),
+                (#"\"[^\"\\\n]*(?:\\.[^\"\\\n]*)*\""#, themeStringColor),
+                (#"'[^'\\\n]*(?:\\.[^'\\\n]*)*'"#, themeStringColor),
                 (#"^\s*[a-zA-Z_][a-zA-Z0-9_]*:"#, themeKeywordColor),   // keys
                 (#"\b(true|false|null|~)\b"#, constantColor),
                 (#"\b[0-9]+\b"#, themeNumberColor),
@@ -297,16 +297,16 @@ enum SyntaxMode: String, CaseIterable, Codable {
             return [
                 ("(?s)<!--.*?-->", themeCommentColor),   // multiline XML comments
                 (#"<[^>]*>"#, themeKeywordColor),   // tags
-                (#"\"[^\"\\]*(?:\\.[^\"\\]*)*\""#, themeStringColor),   // attribute values in double quotes
-                (#"'[^'\\]*'(?:\\.[^'\\]*)*'"#, themeStringColor),   // attribute values in single quotes
+                (#"\"[^\"\\\n]*(?:\\.[^\"\\\n]*)*\""#, themeStringColor),   // attribute values in double quotes
+                (#"'[^'\\\n]*(?:\\.[^'\\\n]*)*'"#, themeStringColor),   // attribute values in single quotes
                 (#"\b(xml|version|encoding|standalone|xmlns)\b"#, themeTypeColor),   // XML declarations
             ]
             
         case .shell:
             return [
                 ("#.*", themeCommentColor),
-                (#"\"[^\"\\]*(?:\\.[^\"\\]*)*\""#, themeStringColor),
-                (#"'[^'\\]*'(?:\\.[^'\\]*)*'"#, themeStringColor),
+                (#"\"[^\"\\\n]*(?:\\.[^\"\\\n]*)*\""#, themeStringColor),
+                (#"'[^'\\\n]*(?:\\.[^'\\\n]*)*'"#, themeStringColor),
                 (#"\$[a-zA-Z_][a-zA-Z0-9_]*"#, themeTypeColor),   // variables
                 (#"\$\{[^}]+\}"#, themeTypeColor),   // ${variable}
                 (#"\b(if|then|else|elif|fi|for|while|do|done|case|esac|function|return|export|local|readonly|declare|typeset|unset|alias|source|\.)\b"#, themeKeywordColor),

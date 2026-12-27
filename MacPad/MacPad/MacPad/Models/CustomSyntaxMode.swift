@@ -47,7 +47,7 @@ struct SyntaxPattern: Codable, Hashable {
     }
     
     func color(for colorScheme: ColorScheme = .dark) -> Color {
-        let theme = ThemeManager.shared.currentTheme
+        let theme = ThemeManager.shared.syntaxTheme
         switch colorName.lowercased() {
         case "comment":
             return theme.comment.color(for: colorScheme)

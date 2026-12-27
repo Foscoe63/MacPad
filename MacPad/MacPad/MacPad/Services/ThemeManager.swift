@@ -1,6 +1,7 @@
 import Foundation
 import Combine
 import SwiftUI
+import AppKit
 
 /// Manages theme selection for the app.
 ///
@@ -30,6 +31,14 @@ class ThemeManager: ObservableObject {
         } else if let builtin = Theme.builtInThemes.first(where: { $0.id == storedId }) {
             currentTheme = builtin
         }
+    }
+
+    /// The theme used to color code. The default theme is meant for a light
+    /// background, so Dark mode gets its dark counterpart.
+    var syntaxTheme: Theme {
+        let dark = NSApp?.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        guard dark, currentTheme.id == "xcode-light" else { return currentTheme }
+        return Theme.builtInThemes.first { $0.id == "xcode-dark" } ?? currentTheme
     }
 
     /// Returns all available themes – built‑in plus any custom JSON files found

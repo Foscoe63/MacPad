@@ -175,70 +175,10 @@ struct CocoaTextView: NSViewRepresentable {
         // Set the string
         textView.string = text
 
-        // CRITICAL: Completely rebuild the text storage with a fresh attributed string
-        // This ensures no old color attributes remain
-        if let storage = textView.textStorage {
-          // Create a completely new attributed string with ONLY the correct color
-          let attributedText = NSMutableAttributedString(string: text)
-          let fullRange = NSRange(location: 0, length: attributedText.length)
-
-          // Set ONLY the foreground color - no other attributes
-          attributedText.addAttribute(.foregroundColor, value: fg, range: fullRange)
-
-          // Debug: print what color we're using
-          print("[CocoaTextView] Setting text color in \(isDark ? "DARK" : "LIGHT") mode: \(fg)")
-          print("[CocoaTextView] Background color: \(bg)")
-          print("[CocoaTextView] textView.textColor: \(textView.textColor?.description ?? "nil")")
-
-          // Replace the entire text storage - this should remove ALL old attributes
-          storage.beginEditing()
-          storage.setAttributedString(attributedText)
-          storage.endEditing()
-
-          // Verify the color was set
-          if storage.length > 0 {
-            if let actualColor = storage.attribute(.foregroundColor, at: 0, effectiveRange: nil)
-              as? NSColor
-            {
-              print("[CocoaTextView] Actual color in storage: \(actualColor)")
-            }
-          }
-
-          // Force a redraw
-          textView.needsDisplay = true
-          textView.needsLayout = true
-        }
-
-        // Apply syntax highlighting for plain text mode
-        // Use async to ensure text storage is ready, but AFTER we've set the base color
-        DispatchQueue.main.async {
-          // Ensure textColor is still set correctly before applying syntax highlighting
-          let isDark = mpIsDarkMode()
-          let fg = isDark ? NSColor.white : NSColor.black
-          let bg = isDark ? NSColor(white: 0.1, alpha: 1.0) : NSColor.white
-          if textView.textColor != fg {
-            textView.textColor = fg
-          }
-          textView.backgroundColor = bg
-          // textView.appearance = NSApp.effectiveAppearance
-
-          if let storage = textView.textStorage, storage.length > 0 {
-            // Ensure base color is applied before syntax highlighting
-            storage.beginEditing()
-            let fullRange = NSRange(location: 0, length: storage.length)
-            storage.removeAttribute(.foregroundColor, range: fullRange)
-            storage.addAttribute(.foregroundColor, value: fg, range: fullRange)
-            storage.endEditing()
-
-            // Now apply syntax highlighting (it will use the correct default color)
-            context.coordinator.applySyntaxHighlighting(to: storage, syntaxMode: syntaxMode)
-            context.coordinator.lastAppliedSyntaxMode = syntaxMode
-          }
-        }
       }
     }
 
-    // Rich text colors are adapted for Dark mode on screen only
+    // Syntax colors and Dark mode adaptation are painted on screen only
     context.coordinator.observeTextStorage(of: textView)
     context.coordinator.refreshDisplayColors()
 
@@ -292,6 +232,8 @@ struct CocoaTextView: NSViewRepresentable {
 
   func updateNSView(_ nsView: NSScrollView, context: Context) {
     guard let textView = context.coordinator.textView else { return }
+    // The delegate must see the current mode, syntax and callbacks
+    context.coordinator.parent = self
     // Prevent delegate feedback from mutating SwiftUI state during an update pass
     if context.coordinator.isUpdatingView { return }
     context.coordinator.isUpdatingView = true
@@ -326,7 +268,9 @@ struct CocoaTextView: NSViewRepresentable {
       let isDark = mpIsDarkMode()
       let fg = isDark ? NSColor.white : NSColor.black
       let bg = isDark ? NSColor(white: 0.1, alpha: 1.0) : NSColor.white
-      textView.textColor = fg
+      if textView.textColor != fg {
+        textView.textColor = fg
+      }
       textView.backgroundColor = bg
       // textView.appearance = NSApp.effectiveAppearance
       // Also set scroll view background to match
@@ -428,22 +372,6 @@ struct CocoaTextView: NSViewRepresentable {
       applyTypography(textView, coordinator: context.coordinator)
     }
 
-    // TEMPORARILY DISABLED: Apply syntax highlighting if not in rich text mode
-    // Syntax highlighting is disabled to fix cursor movement and selection issues
-    // TODO: Re-enable with a better implementation that doesn't interfere with user input
-    /*
-    if !isRichText, let storage = textView.textStorage, storage.length > 0 {
-        // Only reapply if string was updated or if we haven't applied highlighting yet
-        if stringWasUpdated || context.coordinator.lastAppliedSyntaxMode != syntaxMode {
-            // Mark that we need highlighting update
-            context.coordinator.needsHighlightingUpdate = true
-            // Try to apply immediately - will skip if selection exists
-            context.coordinator.applySyntaxHighlighting(to: storage, syntaxMode: syntaxMode)
-            context.coordinator.lastAppliedSyntaxMode = syntaxMode
-        }
-    }
-    */
-
     // Apply Rich vs Plain mode
     if textView.isRichText != isRichText {
       textView.isRichText = isRichText
@@ -525,8 +453,8 @@ struct CocoaTextView: NSViewRepresentable {
       nsView.backgroundColor = mpEditorBackground()
     }
 
-    // Covers appearance changes and content replaced above
-    context.coordinator.refreshDisplayColors()
+    // Text edits repaint themselves; this covers syntax, mode and appearance changes
+    context.coordinator.refreshDisplayColorsIfSettingsChanged()
 
     // CRITICAL: Don't force first responder status - this can interfere with cursor movement and selection
     // The text view should naturally become first responder when clicked
@@ -645,9 +573,12 @@ struct CocoaTextView: NSViewRepresentable {
     var isProcessingTextChange = false  // Track when we're processing a text change from the text view
     var lastAppliedFontSize: CGFloat?
     var lastAppliedLineSpacing: CGFloat?
-    // Syntax highlighting
-    var lastAppliedSyntaxMode: SyntaxMode?
-    var needsHighlightingUpdate = false  // Track if highlighting needs to be applied when selection clears
+    // Display colors
+    private var displayKey = ""
+    private var syntaxRules: [SyntaxHighlightRule] = []
+    private var pendingEdit: NSRange?
+    // Above this size, an edit repaints only its surroundings
+    private let fullRepaintLimit = 100_000
     var isMouseDown = false  // Track if mouse button is down (user is dragging to select)
     // Linting
     private var lintingObserver: AnyCancellable?
@@ -760,21 +691,6 @@ struct CocoaTextView: NSViewRepresentable {
           return event
         }
         self.isMouseDown = false
-        // When mouse is released, try to apply any pending highlighting
-        if self.needsHighlightingUpdate {
-          DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
-            if let tv = self.textView,
-              let storage = tv.textStorage,
-              storage.length > 0,
-              !self.parent.isRichText,
-              tv.selectedRange().length == 0
-            {
-              self.applySyntaxHighlighting(to: storage, syntaxMode: self.parent.syntaxMode)
-              self.lastAppliedSyntaxMode = self.parent.syntaxMode
-              self.needsHighlightingUpdate = false
-            }
-          }
-        }
         return event  // Always return the event so text view can handle it normally
       }
     }
@@ -831,203 +747,78 @@ struct CocoaTextView: NSViewRepresentable {
     }
 
     @objc private func textStorageDidEdit(_ notification: Notification) {
+      guard let storage = notification.object as? NSTextStorage else { return }
+      let alreadyScheduled = pendingEdit != nil
+      pendingEdit = pendingEdit.map { NSUnionRange($0, storage.editedRange) } ?? storage.editedRange
+      guard !alreadyScheduled else { return }
       // Temporary attributes can't be changed while the storage is still processing
       DispatchQueue.main.async { [weak self] in
-        self?.refreshDisplayColors()
+        guard let self else { return }
+        let edited = self.pendingEdit
+        self.pendingEdit = nil
+        self.refreshDisplayColors(edited: edited)
       }
     }
 
-    /// In Dark mode, draws black and uncolored rich text in white. These are temporary
-    /// layout attributes: they are never part of the document, so never saved.
-    func refreshDisplayColors() {
-      guard let tv = textView, let storage = tv.textStorage, let layout = tv.layoutManager else {
-        return
-      }
-      let full = NSRange(location: 0, length: storage.length)
-      layout.removeTemporaryAttribute(.foregroundColor, forCharacterRange: full)
-      guard parent.isRichText, mpIsDarkMode() else { return }
-      storage.enumerateAttribute(.foregroundColor, in: full, options: []) { value, range, _ in
-        if (value as? NSColor).map(mpIsHardBlack) ?? true {
-          layout.addTemporaryAttribute(.foregroundColor, value: NSColor.white, forCharacterRange: range)
-        }
+    private var currentDisplayKey: String {
+      "\(parent.isRichText) \(parent.syntaxMode.rawValue) \(parent.fileExtension ?? "") \(mpIsDarkMode())"
+    }
+
+    func refreshDisplayColorsIfSettingsChanged() {
+      if currentDisplayKey != displayKey {
+        refreshDisplayColors()
       }
     }
 
-    // Apply syntax highlighting to text storage (only called in plain text mode)
-    func applySyntaxHighlighting(to storage: NSTextStorage, syntaxMode: SyntaxMode) {
-      guard storage.length > 0 else {
-        print("[SyntaxHighlight] Storage is empty")
-        return
-      }
-
-      guard let tv = textView else {
-        print("[SyntaxHighlight] No text view")
-        return
-      }
-
-      // CRITICAL: Ensure text view remains selectable before any operations
-      if !tv.isSelectable {
-        tv.isSelectable = true
-      }
-
-      // Skip highlighting if user is actively dragging with mouse (most reliable check)
-      if isMouseDown {
-        print("[SyntaxHighlight] Skipping - mouse is down (user is dragging)")
-        needsHighlightingUpdate = true
-        return
-      }
-
-      // Skip highlighting if user has an active selection
-      // Modifying text storage attributes will clear the selection, so we defer until selection is cleared
-      let currentSelection = tv.selectedRange()
-      if currentSelection.length > 0 {
-        print(
-          "[SyntaxHighlight] Skipping - user has active selection (length: \(currentSelection.length))"
-        )
-        needsHighlightingUpdate = true  // Mark that we need to apply when selection clears
-        return
-      }
-
-      // Clear the flag since we're applying now
-      needsHighlightingUpdate = false
-
-      let text = storage.string
-      var appliedCount = 0
-
-      // Check for custom syntax mode first
+    private func compileSyntaxRules() -> [SyntaxHighlightRule] {
       let patterns: [(pattern: String, color: Color)]
       if let ext = parent.fileExtension?.lowercased(),
         let customMode = CustomSyntaxModeManager.shared.customModeForExtension(ext)
       {
-        // Use custom mode patterns
-        let colorScheme: ColorScheme = .dark  // Could be improved to detect actual scheme
-        patterns = CustomSyntaxModeManager.shared.syntaxPatterns(
-          for: customMode, colorScheme: colorScheme)
-        print("[SyntaxHighlight] Using custom syntax mode: \(customMode.name)")
+        patterns = CustomSyntaxModeManager.shared.syntaxPatterns(for: customMode)
       } else {
-        // Use built-in mode patterns
-        patterns = syntaxMode.syntaxPatterns
+        patterns = parent.syntaxMode.syntaxPatterns
       }
+      return SyntaxHighlighter.compile(patterns.map { ($0.pattern, NSColor($0.color)) })
+    }
 
-      print(
-        "[SyntaxHighlight] Applying highlighting for \(syntaxMode.displayName), text length: \(text.count), patterns: \(patterns.count)"
-      )
-      print("[SyntaxHighlight] Sample text (first 100 chars): \(String(text.prefix(100)))")
-
-      // Use a mutable copy to track which ranges have been colored
-      var coloredRanges: Set<NSRange> = []
-
-      storage.beginEditing()
-
-      // Apply each syntax pattern
-      // Process in order - later patterns can overwrite earlier ones if they overlap
-      for (patternString, color) in patterns {
-        // Convert SwiftUI Color to NSColor properly
-        #if os(macOS)
-          let nsColor = NSColor(color)
-        #else
-          let nsColor = UIColor(color)
-        #endif
-        var patternMatches = 0
-
-        // Use NSRegularExpression to avoid Regex type issues with capture groups
-        do {
-          let regex = try NSRegularExpression(pattern: patternString, options: [])
-          let nsString = text as NSString
-          let range = NSRange(location: 0, length: nsString.length)
-          regex.enumerateMatches(in: text, options: [], range: range) { match, _, _ in
-            if let match = match {
-              let nsRange = match.range
-              if nsRange.location != NSNotFound
-                && nsRange.location + nsRange.length <= storage.length
-              {
-                // Use addAttribute instead of setAttributes to preserve other attributes
-                storage.addAttribute(.foregroundColor, value: nsColor, range: nsRange)
-                coloredRanges.insert(nsRange)
-                appliedCount += 1
-                patternMatches += 1
-              }
-            }
-          }
-        } catch {
-          print("[SyntaxHighlight] Invalid regex pattern '\(patternString)': \(error)")
-        }
-
-        if patternMatches > 0 {
-          print("[SyntaxHighlight] Pattern matched \(patternMatches) times, color: \(nsColor)")
-        }
+    /// Paints plain text with syntax colors, and draws black and uncolored rich text
+    /// in white in Dark mode. These are temporary layout attributes: they are never
+    /// part of the document, so never saved.
+    func refreshDisplayColors(edited: NSRange? = nil) {
+      guard let tv = textView, let storage = tv.textStorage, let layout = tv.layoutManager else {
+        return
       }
+      let key = currentDisplayKey
+      let settingsChanged = key != displayKey
+      if settingsChanged {
+        displayKey = key
+        syntaxRules = parent.isRichText ? [] : compileSyntaxRules()
+      }
+      let length = storage.length
+      guard length > 0 else { return }
+      let full = NSRange(location: 0, length: length)
 
-      // Set default text color for any ranges that weren't colored
-      // Use explicit colors based on appearance
-      let isDark = mpIsDarkMode()
-      let defaultColor = isDark ? NSColor.white : NSColor.black
-      let fullRange = NSRange(location: 0, length: storage.length)
-
-      // Find ranges that don't have colors
-      var currentPos = 0
-      while currentPos < storage.length {
-        var rangeHasColor = false
-        let checkRange = NSRange(location: currentPos, length: 1)
-        storage.enumerateAttribute(.foregroundColor, in: checkRange, options: []) {
-          value, _, stop in
-          if value != nil {
-            rangeHasColor = true
-            stop.pointee = true
+      if parent.isRichText {
+        layout.removeTemporaryAttribute(.foregroundColor, forCharacterRange: full)
+        guard mpIsDarkMode() else { return }
+        storage.enumerateAttribute(.foregroundColor, in: full, options: []) { value, range, _ in
+          if (value as? NSColor).map(mpIsHardBlack) ?? true {
+            layout.addTemporaryAttribute(
+              .foregroundColor, value: NSColor.white, forCharacterRange: range)
           }
         }
-
-        if !rangeHasColor {
-          // Find the extent of this uncolored range
-          var uncoloredLength = 1
-          while currentPos + uncoloredLength < storage.length {
-            let nextRange = NSRange(location: currentPos + uncoloredLength, length: 1)
-            var nextHasColor = false
-            storage.enumerateAttribute(.foregroundColor, in: nextRange, options: []) {
-              value, _, stop in
-              if value != nil {
-                nextHasColor = true
-                stop.pointee = true
-              }
-            }
-            if nextHasColor {
-              break
-            }
-            uncoloredLength += 1
-          }
-          let uncoloredRange = NSRange(location: currentPos, length: uncoloredLength)
-          storage.addAttribute(.foregroundColor, value: defaultColor, range: uncoloredRange)
-          currentPos += uncoloredLength
-        } else {
-          currentPos += 1
-        }
+        return
       }
 
-      storage.endEditing()
-
-      // CRITICAL: After modifying text storage, ensure text view is still selectable
-      // Modifying attributes can sometimes cause the text view to lose selectability
-      if let tv = textView {
-        // Ensure selectability is maintained
-        if !tv.isSelectable {
-          tv.isSelectable = true
-        }
-        // Force redraw
-        tv.needsDisplay = true
+      var range = full
+      if let edited, !settingsChanged, length > fullRepaintLimit {
+        // A deletion has no length of its own, so always include one character
+        let touched = NSRange(
+          location: min(edited.location, length - 1), length: max(edited.length, 1))
+        range = SyntaxHighlighter.expandedRange(for: touched, in: storage.string as NSString)
       }
-
-      // Verify colors were applied
-      var verifiedCount = 0
-      storage.enumerateAttribute(.foregroundColor, in: fullRange, options: []) { value, _, _ in
-        if value != nil {
-          verifiedCount += 1
-        }
-      }
-
-      // Debug: print if we applied any colors
-      print(
-        "[SyntaxHighlight] Total: Applied \(appliedCount) syntax color ranges, verified \(verifiedCount) total color ranges for \(syntaxMode.displayName)"
-      )
+      SyntaxHighlighter.apply(to: layout, range: range, rules: syntaxRules)
     }
 
     func textDidChange(_ notification: Notification) {
@@ -1104,30 +895,6 @@ struct CocoaTextView: NSViewRepresentable {
         self?.isProcessingTextChange = false
       }
 
-      // TEMPORARILY DISABLED: Apply syntax highlighting if not in rich text mode
-      // Syntax highlighting is disabled to fix cursor movement and selection issues
-      // TODO: Re-enable with a better implementation that doesn't interfere with user input
-      /*
-      if !parent.isRichText, let storage = tv.textStorage, storage.length > 0 {
-          // Mark that we need highlighting update
-          needsHighlightingUpdate = true
-          // Delay highlighting to give user time to select text if they want to
-          // This prevents highlighting from interfering with selection attempts
-          DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
-              guard let self = self,
-                    let tv = self.textView,
-                    let storage = tv.textStorage,
-                    storage.length > 0,
-                    !self.parent.isRichText else { return }
-              // Only apply if user doesn't have a selection and mouse isn't down
-              if tv.selectedRange().length == 0 && !self.isMouseDown {
-                  self.applySyntaxHighlighting(to: storage, syntaxMode: self.parent.syntaxMode)
-                  self.lastAppliedSyntaxMode = self.parent.syntaxMode
-                  self.needsHighlightingUpdate = false
-              }
-          }
-      }
-      */
     }
 
     func textViewDidChangeSelection(_ notification: Notification) {
@@ -1135,21 +902,6 @@ struct CocoaTextView: NSViewRepresentable {
       updateCursorPosition()
       updateBracketMatching()
 
-      // Re-apply syntax highlighting when selection is cleared
-      // This ensures highlighting gets applied after user finishes selecting/copying text
-      if let tv = textView,
-        tv.selectedRange().length == 0,
-        !parent.isRichText,
-        let storage = tv.textStorage,
-        storage.length > 0
-      {
-        // Only re-apply if we need an update (text changed while selection was active)
-        if needsHighlightingUpdate {
-          applySyntaxHighlighting(to: storage, syntaxMode: parent.syntaxMode)
-          lastAppliedSyntaxMode = parent.syntaxMode
-          needsHighlightingUpdate = false
-        }
-      }
     }
 
     func textView(_ textView: NSTextView, shouldChangeTextIn affectedCharRange: NSRange, replacementString: String?) -> Bool {

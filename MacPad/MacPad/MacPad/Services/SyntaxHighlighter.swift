@@ -9,9 +9,9 @@ struct SyntaxHighlightRule {
 
 /// Range-limited syntax highlighting engine.
 ///
-/// The engine only ever paints the `.foregroundColor` attribute inside the
-/// requested range. It never changes characters, fonts, paragraph styles,
-/// selection or typing attributes, and the ranges it computes can be inspected
+/// The engine only ever paints a temporary `.foregroundColor` on the layout
+/// manager inside the requested range. It never changes the text storage (so
+/// colors are never saved), selection or typing attributes, and the ranges it computes can be inspected
 /// without an `NSTextView` (which keeps it easy to unit test).
 enum SyntaxHighlighter {
   /// Safety cap on the context window (in UTF-16 units) used for a single
@@ -23,7 +23,7 @@ enum SyntaxHighlighter {
     var rules: [SyntaxHighlightRule] = []
     rules.reserveCapacity(patterns.count)
     for (pattern, color) in patterns {
-      guard let regex = try? NSRegularExpression(pattern: pattern, options: []) else { continue }
+      guard let regex = try? NSRegularExpression(pattern: pattern, options: [.anchorsMatchLines]) else { continue }
       rules.append(SyntaxHighlightRule(regex: regex, color: color))
     }
     return rules
@@ -87,7 +87,9 @@ enum SyntaxHighlighter {
 
     for index in 0..<count {
       let color = slots[index]
-      if let start = runStart, let current = runColor, let color, colorsEqual(color, current) {
+      if runStart != nil, let current = runColor, let color,
+        color === current || colorsEqual(color, current)
+      {
         continue
       }
       if let start = runStart, let current = runColor {
@@ -102,29 +104,16 @@ enum SyntaxHighlighter {
     return result
   }
 
-  /// Apply `baseColor` to `range` and overlay the syntax colors for that range.
-  /// Only `.foregroundColor` is modified, and only inside `range`.
-  static func apply(
-    to storage: NSTextStorage, range: NSRange, rules: [SyntaxHighlightRule], baseColor: NSColor
-  ) {
-    let length = storage.length
-    guard length > 0 else { return }
-    let target = NSIntersectionRange(range, NSRange(location: 0, length: length))
+  /// Replace the on-screen colors inside `range` with the syntax colors for it.
+  static func apply(to layout: NSLayoutManager, range: NSRange, rules: [SyntaxHighlightRule]) {
+    guard let storage = layout.textStorage else { return }
+    let target = NSIntersectionRange(range, NSRange(location: 0, length: storage.length))
     guard target.length > 0 else { return }
 
-    let string = storage.string as NSString
-    let context = expandedRange(for: target, in: string)
-    let colored = spans(in: string, range: context, rules: rules)
-
-    storage.beginEditing()
-    storage.addAttribute(.foregroundColor, value: baseColor, range: target)
-    for span in colored {
-      let clipped = NSIntersectionRange(span.range, target)
-      if clipped.length > 0 {
-        storage.addAttribute(.foregroundColor, value: span.color, range: clipped)
-      }
+    layout.removeTemporaryAttribute(.foregroundColor, forCharacterRange: target)
+    for span in spans(in: storage.string as NSString, range: target, rules: rules) {
+      layout.addTemporaryAttribute(.foregroundColor, value: span.color, forCharacterRange: span.range)
     }
-    storage.endEditing()
   }
 
   static func colorsEqual(_ a: NSColor, _ b: NSColor) -> Bool {
