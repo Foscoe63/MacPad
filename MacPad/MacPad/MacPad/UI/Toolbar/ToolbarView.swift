@@ -196,110 +196,13 @@ struct ToolbarView: View {
         panel.allowsMultipleSelection = true
         panel.allowedContentTypes = [] // allow any
         if panel.runModal() == .OK {
-            for url in panel.urls {
-                openURLIntoEditor(url)
-            }
+            appState.open(urls: panel.urls)
         }
     }
     
-    private func openURLIntoEditor(_ url: URL) {
-        let ext = url.pathExtension.lowercased()
-        var attributed: NSAttributedString? = nil
-        var plain: String = ""
-        // Try attributed formats first for rich text
-        if ext == "rtf" || ext == "rtfd" || ext == "html" || ext == "htm" {
-            if let attr = try? NSAttributedString(url: url, options: [:], documentAttributes: nil) {
-                attributed = attr
-                plain = attr.string
-            }
-        }
-        if plain.isEmpty {
-            // Fallback to reading as UTF-8 plain text
-            if let txt = try? String(contentsOf: url, encoding: .utf8) {
-                plain = txt
-            } else if let data = try? Data(contentsOf: url), let txt = String(data: data, encoding: .utf8) {
-                plain = txt
-            }
-        }
-        appState.addDocument(
-            name: url.lastPathComponent,
-            content: plain,
-            path: url,
-            syntaxMode: SyntaxMode.from(path: url) ?? .swift,
-            attributedContent: attributed
-        )
-    }
+    private func save() { appState.saveCurrent() }
     
-    private func save() {
-        guard let doc = appState.getDocument(id: appState.selectedTab) else { return }
-        guard let url = doc.path else { saveAs(); return }
-        let ext = url.pathExtension.lowercased()
-        let type: UTType
-        switch ext {
-        case "rtf": type = .rtf
-        case "html", "htm": type = .html
-        default: type = .plainText
-        }
-        do {
-            try writeDocument(doc, to: url, as: type)
-            doc.isModified = false
-        } catch {
-            let alert = NSAlert()
-            alert.messageText = "Failed to Save"
-            alert.informativeText = error.localizedDescription
-            alert.alertStyle = .warning
-            alert.addButton(withTitle: "OK")
-            alert.runModal()
-        }
-    }
-    
-    private func saveAs() {
-        guard let doc = appState.getDocument(id: appState.selectedTab) else { return }
-        // Use unified helper which allows picking explicit format and syncs filename extension
-        guard let result = SavePanelHelper.presentSavePanel(suggestedName: doc.name, initialURL: doc.path) else { return }
-        do {
-            try writeDocument(doc, to: result.url, as: result.type)
-            doc.path = result.url
-            doc.name = result.url.lastPathComponent
-            doc.isModified = false
-        } catch {
-            let alert = NSAlert()
-            alert.messageText = "Failed to Save As"
-            alert.informativeText = error.localizedDescription
-            alert.alertStyle = .warning
-            alert.addButton(withTitle: "OK")
-            alert.runModal()
-        }
-    }
-
-    // Write helper: outputs plain text, RTF, or HTML based on type
-    private func writeDocument(_ doc: Document, to url: URL, as type: UTType) throws {
-        if type == .plainText {
-            try doc.content.write(to: url, atomically: true, encoding: .utf8)
-            return
-        }
-        // For rich formats, capture the current attributed string from the focused editor if possible
-        if let tv = focusedTextView() {
-            let attr = tv.attributedString()
-            let full = NSRange(location: 0, length: attr.length)
-            if type == .rtf {
-                let data = try attr.data(from: full, documentAttributes: [.documentType: NSAttributedString.DocumentType.rtf])
-                try data.write(to: url, options: .atomic)
-            } else if type == .html {
-                let data = try attr.data(from: full, documentAttributes: [
-                    .documentType: NSAttributedString.DocumentType.html,
-                    .characterEncoding: String.Encoding.utf8.rawValue
-                ])
-                try data.write(to: url, options: .atomic)
-            } else {
-                // Fallback to plain text if an unknown type is provided
-                try doc.content.write(to: url, atomically: true, encoding: .utf8)
-            }
-        } else {
-            // No active editor; best effort: export plain text
-            try doc.content.write(to: url, atomically: true, encoding: .utf8)
-        }
-    }
+    private func saveAs() { appState.saveAsCurrent() }
 
     // MARK: - Font style helpers
     private func focusedTextView() -> NSTextView? {
@@ -395,6 +298,7 @@ struct ToolbarView: View {
             tv.typingAttributes = attrs
         }
         textStorage?.endEditing()
+        if range.length > 0 { tv.didChangeText() }
         tv.setNeedsDisplay(tv.bounds)
     }
 

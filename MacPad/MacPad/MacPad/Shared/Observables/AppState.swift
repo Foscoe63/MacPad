@@ -60,28 +60,25 @@ class AppState: ObservableObject {
                 selectedTab = existing.id
                 continue
             }
-            let (attr, plain) = Self.loadRichIfAvailable(from: target)
+            let attr: NSAttributedString?
+            let text: DocumentIO.Text
+            do {
+                (attr, text) = try Self.load(from: target)
+            } catch {
+                // Never open a tab we could not read: saving it would replace the file.
+                showAlert(title: "Couldn’t open \(target.lastPathComponent)", message: error.localizedDescription)
+                continue
+            }
             let syntax = SyntaxMode.from(path: target) ?? .swift
-            let doc = Document(name: target.lastPathComponent, content: plain, path: target, syntaxMode: syntax, attributedContent: attr)
+            let doc = Document(name: target.lastPathComponent, content: text.string, path: target, syntaxMode: syntax, attributedContent: attr)
+            doc.textEncoding = text.encoding
+            doc.hasBOM = text.hasBOM
             
             // Set modification date and encoding
             let fileManager = FileManager.default
             if let attributes = try? fileManager.attributesOfItem(atPath: target.path),
                let modDate = attributes[.modificationDate] as? Date {
                 doc.modificationDate = modDate
-            }
-            
-            // Detect encoding
-            if let data = try? Data(contentsOf: target) {
-                if String(data: data, encoding: .utf8) != nil {
-                    doc.encoding = "UTF-8"
-                } else if String(data: data, encoding: .utf16) != nil {
-                    doc.encoding = "UTF-16"
-                } else if String(data: data, encoding: .macOSRoman) != nil {
-                    doc.encoding = "MacRoman"
-                } else if String(data: data, encoding: .isoLatin1) != nil {
-                    doc.encoding = "ISO-8859-1"
-                }
             }
             
             documents.append(doc)
@@ -116,7 +113,8 @@ class AppState: ObservableObject {
     }
 
     func saveAll() {
-        for doc in documents {
+        // Unchanged files are left alone; rewriting rich text would reformat them.
+        for doc in documents where doc.isModified {
             _ = save(document: doc)
         }
     }
@@ -146,157 +144,86 @@ class AppState: ObservableObject {
     }
 
     @discardableResult
-    private func save(document: Document) -> Bool {
-        if let url = document.path {
-            let ext = url.pathExtension.lowercased()
-            let type: UTType
-            switch ext {
-            case "rtf": type = .rtf
-            case "html", "htm": type = .html
-            default: type = .plainText
-            }
-            do {
-                try write(document, to: url, as: type)
-                document.isModified = false
-                // Update modification date after save
-                let fileManager = FileManager.default
-                if let attributes = try? fileManager.attributesOfItem(atPath: url.path),
-                   let modDate = attributes[.modificationDate] as? Date {
-                    document.modificationDate = modDate
-                }
-                return true
-            } catch {
-                let alert = NSAlert()
-                alert.messageText = "Failed to Save"
-                
-                // Provide better error messages
-                var errorMessage = error.localizedDescription
-                let nsError = error as NSError
-                
-                // Check for specific error types
-                if nsError.domain == NSCocoaErrorDomain {
-                    switch nsError.code {
-                    case NSFileWriteNoPermissionError:
-                        errorMessage = "You don't have permission to write to this file. Please check the file permissions or save to a different location."
-                    case NSFileWriteFileExistsError:
-                        errorMessage = "A file with this name already exists. Please choose a different name."
-                    case NSFileWriteVolumeReadOnlyError:
-                        errorMessage = "The volume is read-only. Please save to a writable location."
-                    default:
-                        break
-                    }
-                } else if nsError.domain == NSPOSIXErrorDomain {
-                    let errorCode = Int32(nsError.code)
-                    if errorCode == EACCES {
-                        errorMessage = "Permission denied. You don't have write access to this location."
-                    } else if errorCode == ENOSPC {
-                        errorMessage = "No space left on device. Please free up disk space and try again."
-                    } else if errorCode == EROFS {
-                        errorMessage = "Read-only file system. Please save to a writable location."
-                    }
-                }
-                
-                // Check if it's a network volume error
-                if url.startAccessingSecurityScopedResource() {
-                    url.stopAccessingSecurityScopedResource()
-                }
-                
-                // Check if path is on network volume
-                if url.pathComponents.contains("Volumes") {
-                    let volumePath = "/Volumes/\(url.pathComponents[url.pathComponents.firstIndex(of: "Volumes")! + 1])"
-                    if !FileManager.default.isWritableFile(atPath: volumePath) {
-                        errorMessage = "Network volume is not writable or disconnected. Please check your network connection and try again."
-                    }
-                }
-                
-                alert.informativeText = errorMessage
-                alert.alertStyle = .warning
-                alert.addButton(withTitle: "OK")
-                alert.runModal()
-                return false
-            }
-        } else {
-            return saveAs(document: document)
+    func save(document: Document) -> Bool {
+        guard let url = document.path else { return saveAs(document: document) }
+        let type: UTType
+        switch url.pathExtension.lowercased() {
+        case "rtf": type = .rtf
+        case "html", "htm": type = .html
+        default: type = .plainText
         }
+        return commit(document, to: url, as: type)
     }
 
     @discardableResult
-    private func saveAs(document: Document) -> Bool {
+    func saveAs(document: Document) -> Bool {
         guard let result = SavePanelHelper.presentSavePanel(suggestedName: document.name, initialURL: document.path) else { return false }
+        guard commit(document, to: result.url, as: result.type) else { return false }
+        document.path = result.url
+        document.name = result.url.lastPathComponent
+        return true
+    }
+
+    private func commit(_ document: Document, to url: URL, as type: UTType) -> Bool {
         do {
-            try write(document, to: result.url, as: result.type)
-            document.path = result.url
-            document.name = result.url.lastPathComponent
-            document.isModified = false
-            return true
-        } catch {
+            try DocumentIO.data(for: document, as: type).write(to: url, options: .atomic)
+        } catch DocumentIO.Failure.unrepresentable(let encoding) {
             let alert = NSAlert()
-            alert.messageText = "Failed to Save"
-            
-            // Provide better error messages
-            var errorMessage = error.localizedDescription
-            let nsError = error as NSError
-            
-            if nsError.domain == NSCocoaErrorDomain {
-                switch nsError.code {
-                case NSFileWriteNoPermissionError:
-                    errorMessage = "You don't have permission to write to this location. Please choose a different location."
-                case NSFileWriteVolumeReadOnlyError:
-                    errorMessage = "The selected location is read-only. Please choose a writable location."
-                default:
-                    break
-                }
-            }
-            
-            alert.informativeText = errorMessage
-            alert.alertStyle = .warning
-            alert.addButton(withTitle: "OK")
-            alert.runModal()
+            alert.messageText = "Save \(document.name) as UTF-8?"
+            alert.informativeText = "It contains characters that \(DocumentIO.name(of: encoding)) can’t hold."
+            alert.addButton(withTitle: "Save as UTF-8")
+            alert.addButton(withTitle: "Cancel")
+            guard alert.runModal() == .alertFirstButtonReturn else { return false }
+            document.textEncoding = .utf8
+            document.hasBOM = false
+            return commit(document, to: url, as: type)
+        } catch {
+            showAlert(title: "Failed to Save", message: saveErrorMessage(error))
             return false
         }
+        document.isModified = false
+        if let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
+           let modDate = attributes[.modificationDate] as? Date {
+            document.modificationDate = modDate
+        }
+        return true
     }
 
-    private func focusedTextView() -> NSTextView? {
-        NSApp.keyWindow?.firstResponder as? NSTextView
+    private func saveErrorMessage(_ error: Error) -> String {
+        let nsError = error as NSError
+        switch (nsError.domain, nsError.code) {
+        case (NSCocoaErrorDomain, NSFileWriteNoPermissionError):
+            return "You don't have permission to write here. Check the permissions or save to a different location."
+        case (NSCocoaErrorDomain, NSFileWriteVolumeReadOnlyError):
+            return "The volume is read-only. Please save to a writable location."
+        case (NSCocoaErrorDomain, NSFileWriteOutOfSpaceError):
+            return "No space left on device. Please free up disk space and try again."
+        default:
+            return error.localizedDescription
+        }
     }
 
-    private func write(_ doc: Document, to url: URL, as type: UTType) throws {
-        if type == .plainText {
-            try doc.content.write(to: url, atomically: true, encoding: .utf8)
-            return
-        }
-        if let tv = focusedTextView() {
-            let attr = tv.attributedString()
-            let full = NSRange(location: 0, length: attr.length)
-            if type == .rtf {
-                let data = try attr.data(from: full, documentAttributes: [.documentType: NSAttributedString.DocumentType.rtf])
-                try data.write(to: url, options: .atomic)
-            } else if type == .html {
-                let data = try attr.data(from: full, documentAttributes: [
-                    .documentType: NSAttributedString.DocumentType.html,
-                    .characterEncoding: String.Encoding.utf8.rawValue
-                ])
-                try data.write(to: url, options: .atomic)
-            } else {
-                try doc.content.write(to: url, atomically: true, encoding: .utf8)
-            }
-        } else {
-            try doc.content.write(to: url, atomically: true, encoding: .utf8)
-        }
+    private func showAlert(title: String, message: String) {
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = message
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: "OK")
+        alert.runModal()
     }
 
     // Unified rich loader for RTF/HTML
-    private static func loadRichIfAvailable(from url: URL) -> (NSAttributedString?, String) {
+    static func load(from url: URL) throws -> (NSAttributedString?, DocumentIO.Text) {
         let ext = url.pathExtension.lowercased()
         if ext == "rtf" || ext == "rtfd" {
             if let attr = try? NSAttributedString(url: url, options: [:], documentAttributes: nil) {
-                return (attr, attr.string)
+                return (attr, DocumentIO.Text(string: attr.string))
             }
         } else if ext == "html" || ext == "htm" {
             let folder = url.deletingLastPathComponent()
             if let data = try? Data(contentsOf: url) {
                 // Try to obtain an HTML string (UTF-8 preferred) for CSS inlining and color detection
-                let htmlString: String? = String(data: data, encoding: .utf8) ?? (String(data: data, encoding: .isoLatin1))
+                let htmlString: String? = (try? DocumentIO.decode(data))?.string
                 let inlinedHTML: String
                 if let html = htmlString {
                     inlinedHTML = inlineExternalCSS(in: html, baseURL: folder)
@@ -349,7 +276,7 @@ class AppState: ObservableObject {
                     let firstHasColors = hasForegroundColors(first)
                     if firstHasColors {
                         print("[HTML Import] First pass produced foreground colors for \(url.lastPathComponent)")
-                        return (first, first.string)
+                        return (first, DocumentIO.Text(string: first.string))
                     } else {
                         print("[HTML Import] First pass NO color runs for \(url.lastPathComponent)")
                     }
@@ -361,7 +288,7 @@ class AppState: ObservableObject {
                             let secondHasColors = hasForegroundColors(second)
                             if secondHasColors {
                                 print("[HTML Import] Second pass (with body color default) produced colors for \(url.lastPathComponent)")
-                                return (second, second.string)
+                                return (second, DocumentIO.Text(string: second.string))
                             } else {
                                 print("[HTML Import] Second pass still NO color runs for \(url.lastPathComponent); applying body color across full range")
                                 // As a last resort, apply body color across the full range if importer didn’t create runs
@@ -370,7 +297,7 @@ class AppState: ObservableObject {
                                 if full.length > 0 {
                                     mutable.addAttribute(.foregroundColor, value: bodyColor, range: full)
                                 }
-                                return (mutable, mutable.string)
+                                return (mutable, DocumentIO.Text(string: mutable.string))
                             }
                         }
                     }
@@ -380,18 +307,13 @@ class AppState: ObservableObject {
                     if let third = try? NSAttributedString(data: importData, options: fallbackOptions, documentAttributes: nil) {
                         let thirdHasColors = hasForegroundColors(third)
                         print("[HTML Import] Third pass (empty defaults) hasColors=\(thirdHasColors) for \(url.lastPathComponent)")
-                        return (third, third.string)
+                        return (third, DocumentIO.Text(string: third.string))
                     }
                 }
             }
         }
         // Fallback plain loader
-        if let txt = try? String(contentsOf: url, encoding: .utf8) {
-            return (nil, txt)
-        } else if let data = try? Data(contentsOf: url), let txt = String(data: data, encoding: .utf8) {
-            return (nil, txt)
-        }
-        return (nil, "")
+        return (nil, try DocumentIO.decode(Data(contentsOf: url)))
     }
 
     // MARK: - HTML helpers
@@ -575,6 +497,9 @@ class AppState: ObservableObject {
         var isModified: Bool
         // Store attributed content as RTF data
         var attributedData: Data?
+        // Optional so that sessions saved by earlier builds still decode.
+        var encoding: UInt?
+        var hasBOM: Bool?
     }
     
     func saveSessionIfEnabled() {
@@ -594,7 +519,9 @@ class AppState: ObservableObject {
                 path: doc.path?.path,
                 syntax: doc.syntaxMode,
                 isModified: doc.isModified,
-                attributedData: attrData
+                attributedData: attrData,
+                encoding: doc.textEncoding.rawValue,
+                hasBOM: doc.hasBOM
             )
         }
         do {
@@ -631,15 +558,19 @@ class AppState: ObservableObject {
                     // Use string from attributed content to ensure sync
                     doc.content = restoredAttr.string
                 } 
-                // Priority 2: If no session data, try reloading from disk if it's a file
-                else if let url = url {
-                    let (attr, plain) = Self.loadRichIfAvailable(from: url)
-                    if let attr = attr {
+                // Priority 2: an unchanged file is re-read from disk. Unsaved edits,
+                // or a file that can no longer be read, keep the session's text.
+                else if let url = url, let (attr, text) = try? Self.load(from: url) {
+                    if !sd.isModified {
                         doc.attributedContent = attr
-                        doc.content = attr.string
-                    } else {
-                        doc.content = plain
+                        doc.content = text.string
                     }
+                    doc.textEncoding = text.encoding
+                    doc.hasBOM = text.hasBOM
+                }
+                if sd.isModified, let raw = sd.encoding {
+                    doc.textEncoding = String.Encoding(rawValue: raw)
+                    doc.hasBOM = sd.hasBOM ?? false
                 }
                 
                 doc.isModified = sd.isModified

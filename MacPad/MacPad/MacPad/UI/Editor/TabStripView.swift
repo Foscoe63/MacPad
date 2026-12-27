@@ -61,7 +61,7 @@ struct TabStripView: View {
             let response = alert.runModal()
             switch response {
             case .alertFirstButtonReturn:
-                if save(document: document) {
+                if appState.save(document: document) {
                     appState.removeDocument(id: document.id)
                 }
             case .alertSecondButtonReturn:
@@ -71,76 +71,6 @@ struct TabStripView: View {
             }
         } else {
             appState.removeDocument(id: document.id)
-        }
-    }
-
-    private func save(document: Document) -> Bool {
-        if let url = document.path {
-            // Determine format by extension
-            let ext = url.pathExtension.lowercased()
-            let type: UTType
-            switch ext {
-            case "rtf": type = .rtf
-            case "html", "htm": type = .html
-            default: type = .plainText
-            }
-            do {
-                try writeDocument(document, to: url, as: type)
-                document.isModified = false
-                return true
-            } catch {
-                let alert = NSAlert()
-                alert.messageText = "Failed to Save"
-                alert.informativeText = error.localizedDescription
-                alert.alertStyle = .warning
-                alert.addButton(withTitle: "OK")
-                alert.runModal()
-                return false
-            }
-        } else {
-            guard let result = SavePanelHelper.presentSavePanel(suggestedName: document.name, initialURL: document.path) else { return false }
-            do {
-                try writeDocument(document, to: result.url, as: result.type)
-                document.path = result.url
-                document.name = result.url.lastPathComponent
-                document.isModified = false
-                return true
-            } catch {
-                let alert = NSAlert()
-                alert.messageText = "Failed to Save"
-                alert.informativeText = error.localizedDescription
-                alert.alertStyle = .warning
-                alert.addButton(withTitle: "OK")
-                alert.runModal()
-                return false
-            }
-        }
-    }
-
-    private func focusedTextView() -> NSTextView? {
-        NSApp.keyWindow?.firstResponder as? NSTextView
-    }
-
-    private func writeDocument(_ doc: Document, to url: URL, as type: UTType) throws {
-        if type == .plainText {
-            try doc.content.write(to: url, atomically: true, encoding: .utf8)
-            return
-        }
-        if let tv = focusedTextView() {
-            let attr = tv.attributedString()
-            let full = NSRange(location: 0, length: attr.length)
-            if type == .rtf {
-                let data = try attr.data(from: full, documentAttributes: [.documentType: NSAttributedString.DocumentType.rtf])
-                try data.write(to: url, options: .atomic)
-            } else if type == .html {
-                let data = try attr.data(from: full, documentAttributes: [
-                    .documentType: NSAttributedString.DocumentType.html,
-                    .characterEncoding: String.Encoding.utf8.rawValue
-                ])
-                try data.write(to: url, options: .atomic)
-            }
-        } else {
-            try doc.content.write(to: url, atomically: true, encoding: .utf8)
         }
     }
 

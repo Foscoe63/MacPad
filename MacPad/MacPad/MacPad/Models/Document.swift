@@ -8,7 +8,10 @@ class Document: Identifiable, ObservableObject {
     @Published var content: String = ""
     @Published var path: URL?
     @Published var syntaxMode: SyntaxMode
-    @Published var encoding: String = "UTF-8"
+    // How the file on disk is encoded, so that saving keeps it that way.
+    @Published var textEncoding: String.Encoding = .utf8
+    @Published var hasBOM: Bool = false
+    var encoding: String { DocumentIO.name(of: textEncoding) }
     @Published var cursorPosition: Int = 0
     @Published var cursorLine: Int = 1
     @Published var cursorColumn: Int = 1
@@ -34,68 +37,6 @@ class Document: Identifiable, ObservableObject {
         }
     }
     
-    func save() throws {
-        guard let path = path else { return }
-        
-        try content.write(to: path, atomically: true, encoding: .utf8)
-        isModified = false
-    }
-    
-    func load() throws {
-        guard let path = path, fileManager.fileExists(atPath: path.path) else { return }
-        
-        // Try to detect encoding
-        var detectedEncoding: String.Encoding = .utf8
-        if let data = try? Data(contentsOf: path) {
-            // Try common encodings in order
-            if let string = String(data: data, encoding: .utf8) {
-                content = string
-                detectedEncoding = .utf8
-            } else if let string = String(data: data, encoding: .utf16) {
-                content = string
-                detectedEncoding = .utf16
-            } else if let string = String(data: data, encoding: .macOSRoman) {
-                content = string
-                detectedEncoding = .macOSRoman
-            } else if let string = String(data: data, encoding: .isoLatin1) {
-                content = string
-                detectedEncoding = .isoLatin1
-            } else {
-                // Fallback to UTF-8
-                content = try String(contentsOf: path, encoding: .utf8)
-                detectedEncoding = .utf8
-            }
-        } else {
-            content = try String(contentsOf: path, encoding: .utf8)
-        }
-        
-        // Set encoding string
-        switch detectedEncoding {
-        case .utf8: encoding = "UTF-8"
-        case .utf16: encoding = "UTF-16"
-        case .macOSRoman: encoding = "MacRoman"
-        case .ascii: encoding = "ASCII"
-        case .isoLatin1: encoding = "ISO-8859-1"
-        case .windowsCP1252: encoding = "Windows-1252"
-        default: encoding = "UTF-8"
-        }
-        
-        name = path.lastPathComponent
-        isModified = false
-        
-        // Get modification date
-        if let attributes = try? fileManager.attributesOfItem(atPath: path.path),
-           let modDate = attributes[.modificationDate] as? Date {
-            modificationDate = modDate
-        }
-        
-        // Detect syntax mode from extension
-        if let detectedMode = SyntaxMode.from(path: path) {
-            syntaxMode = detectedMode
-        }
-    }
-    
-    private let fileManager = FileManager.default
 }
 
 extension SyntaxMode {
